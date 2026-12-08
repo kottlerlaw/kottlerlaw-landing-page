@@ -22,6 +22,7 @@ type TurnstileApi = {
     }
   ) => string;
   reset: (widgetId: string) => void;
+  remove: (widgetId: string) => void;
 };
 
 declare global {
@@ -117,7 +118,8 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
               setTurnstileToken("");
               setSubmittedToken(null);
               if (turnstileWidgetId.current) {
-                window.turnstile?.reset(turnstileWidgetId.current);
+                window.turnstile?.remove(turnstileWidgetId.current);
+                turnstileWidgetId.current = null;
               }
             }}
           >
