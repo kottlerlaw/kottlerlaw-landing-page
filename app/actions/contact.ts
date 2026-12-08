@@ -18,10 +18,27 @@ const EMAIL_RE =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/
 const PHONE_RE = /^[0-9+().\-\s]{7,25}$/
 const GENERIC_ERROR = 'Something went wrong sending your request. Please call us at 888-300-2266.'
+const TURNSTILE_ERROR = 'Please complete the security check and try again.'
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 
 function read(formData: FormData, key: string) {
   const value = formData.get(key)
   return typeof value === 'string' ? value.trim() : ''
+}
+
+async function verifyTurnstileToken(token: string, secret: string) {
+  const response = await fetch(TURNSTILE_VERIFY_URL, {
+    method: 'POST',
+    body: new URLSearchParams({ secret, response: token }),
+    signal: AbortSignal.timeout(10_000),
+  })
+
+  if (!response.ok) {
+    throw new Error(`Turnstile Siteverify ${response.status}: ${await response.text()}`)
+  }
+
+  const result = (await response.json()) as { success?: boolean }
+  return result.success === true
 }
 
 // Microsoft Graph app-only token (client credentials), cached until shortly before it expires.
@@ -117,6 +134,27 @@ export async function sendContactMessage(
   if (!formData.get('consent')) errors.consent = 'Please agree to be contacted.'
   if (Object.keys(errors).length) {
     return { status: 'error', message: 'Please check the highlighted fields.', errors, values }
+  }
+
+  const turnstileToken = read(formData, 'turnstileToken')
+  if (!turnstileToken || turnstileToken.length > 2048) {
+    return { status: 'error', message: TURNSTILE_ERROR, values }
+  }
+
+  const { TURNSTILE_SECRET_KEY } = process.env
+  if (!TURNSTILE_SECRET_KEY) {
+    console.error('Contact form: TURNSTILE_SECRET_KEY is not set')
+    return { status: 'error', message: GENERIC_ERROR, values }
+  }
+
+  try {
+    if (!(await verifyTurnstileToken(turnstileToken, TURNSTILE_SECRET_KEY))) {
+      console.warn('Contact form: Turnstile verification rejected the submission')
+      return { status: 'error', message: TURNSTILE_ERROR, values }
+    }
+  } catch (err) {
+    console.error('Contact form: Turnstile verification failed', err)
+    return { status: 'error', message: GENERIC_ERROR, values }
   }
 
   const { MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MAIL_FROM, CONTACT_TO } = process.env

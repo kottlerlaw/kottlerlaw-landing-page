@@ -1,14 +1,34 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import Script from "next/script";
+import { useActionState, useEffect, useRef, useState } from "react";
 import {
   sendContactMessage,
   type ContactField,
   type ContactState
 } from "@/app/actions/contact";
-import { phoneDisplay } from "./site";
 
 const initialState: ContactState = { status: "idle" };
+const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+
+type TurnstileApi = {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      callback: (token: string) => void;
+      "expired-callback": () => void;
+      "error-callback": () => void;
+    }
+  ) => string;
+  reset: (widgetId: string) => void;
+};
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
 
 export function LeadForm({ title, id }: { title: string; id: string }) {
   const [state, formAction, pending] = useActionState(
@@ -16,7 +36,47 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
     initialState
   );
   const [dismissed, setDismissed] = useState<ContactState | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileLoadFailed, setTurnstileLoadFailed] = useState(false);
+  const turnstileContainer = useRef<HTMLDivElement>(null);
+  const turnstileWidgetId = useRef<string | null>(null);
+  const [submittedToken, setSubmittedToken] = useState<string | null>(null);
   const sent = state.status === "success" && dismissed !== state;
+
+  const renderTurnstile = () => {
+    if (
+      !turnstileSiteKey ||
+      !turnstileContainer.current ||
+      !window.turnstile ||
+      turnstileWidgetId.current
+    ) {
+      return;
+    }
+
+    turnstileWidgetId.current = window.turnstile.render(
+      turnstileContainer.current,
+      {
+        sitekey: turnstileSiteKey,
+        callback: (token) => {
+          setTurnstileToken(token);
+          setTurnstileLoadFailed(false);
+        },
+        "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => {
+          setTurnstileToken("");
+          setTurnstileLoadFailed(true);
+        }
+      }
+    );
+  };
+
+  useEffect(() => {
+    if (state.status !== "error") return;
+
+    if (turnstileWidgetId.current) {
+      window.turnstile?.reset(turnstileWidgetId.current);
+    }
+  }, [state]);
 
   const err = (field: ContactField) => state.errors?.[field];
   const fieldProps = (field: ContactField) => ({
@@ -35,6 +95,9 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
       action={formAction}
       id={id}
       className="rounded-sm bg-white p-7 text-[#14213a] shadow-[0_30px_60px_-25px_rgba(0,0,0,.6)] sm:p-9"
+      onSubmit={() => {
+        setSubmittedToken(turnstileToken || null);
+      }}
     >
       {sent ? (
         <div
@@ -49,7 +112,14 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
           <button
             type="button"
             className="mt-6 text-lg font-bold text-[#7a520c] underline"
-            onClick={() => setDismissed(state)}
+            onClick={() => {
+              setDismissed(state);
+              setTurnstileToken("");
+              setSubmittedToken(null);
+              if (turnstileWidgetId.current) {
+                window.turnstile?.reset(turnstileWidgetId.current);
+              }
+            }}
           >
             Send another request
           </button>
@@ -130,6 +200,32 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
             aria-hidden="true"
             className="hidden"
           />
+          {turnstileSiteKey ? (
+            <>
+              <div className="mt-5" ref={turnstileContainer} />
+              <Script
+                src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+                strategy="afterInteractive"
+                onReady={renderTurnstile}
+                onError={() => setTurnstileLoadFailed(true)}
+              />
+              <input
+                type="hidden"
+                name="turnstileToken"
+                value={turnstileToken}
+              />
+              {turnstileLoadFailed && (
+                <p role="alert" className="v2-error mt-3">
+                  Spam protection failed to load. Please refresh the page or
+                  call 888-300-2266.
+                </p>
+              )}
+            </>
+          ) : (
+            <p role="alert" className="v2-error mt-5">
+              This form is temporarily unavailable. Please call 888-300-2266.
+            </p>
+          )}
           <label className="mt-5 flex items-start gap-3 text-base leading-snug text-[#46526a]">
             <input
               required
@@ -149,7 +245,14 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
           )}
           <button
             type="submit"
-            disabled={pending}
+            disabled={
+              pending ||
+              !turnstileToken ||
+              turnstileLoadFailed ||
+              !turnstileSiteKey ||
+              (state.status === "error" &&
+                turnstileToken === submittedToken)
+            }
             aria-busy={pending}
             className="v2-btn v2-btn-gold mt-6 w-full !text-xl tracking-wide uppercase disabled:cursor-wait disabled:opacity-70"
           >
@@ -160,4 +263,3 @@ export function LeadForm({ title, id }: { title: string; id: string }) {
     </form>
   );
 }
-

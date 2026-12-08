@@ -50,6 +50,10 @@ Open [http://localhost:3000](http://localhost:3000).
 | `MS_CLIENT_SECRET` | Yes | Client secret **value** for that app registration (not the secret ID). |
 | `MAIL_FROM` | Yes | Microsoft 365 mailbox the emails are sent from, e.g. `website@kottlerlaw.com`. |
 | `CONTACT_TO` | No | Inbox that receives inquiries. Separate several addresses with commas. Defaults to `MAIL_FROM`. |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Yes | Public site key for the Cloudflare Turnstile widget. |
+| `TURNSTILE_SECRET_KEY` | Yes | Secret key used by the server to verify each Turnstile response. |
+
+Create a Cloudflare Turnstile widget for the site's hostnames and add its site key and secret key to `.env.local` and the deployment environment. The site key is public; never expose or commit `TURNSTILE_SECRET_KEY`. Contact form submissions are rejected unless the server successfully verifies the widget response.
 
 A Microsoft 365 admin sets up the app registration once:
 
